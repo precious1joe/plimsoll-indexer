@@ -210,28 +210,7 @@ func (s *Store) runAnalyze(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Vacuum runs VACUUM on the specified tables or the whole database when none are given.
-func (s *Store) Vacuum(ctx context.Context, tables ...string) error {
-	defer measureQuery("vacuum")()
-	var q string
-	if len(tables) == 0 {
-		q = "VACUUM"
-	} else {
-		allowed := map[string]bool{
-			"supply_snapshots": true,
-			"reserve_reports":  true,
-			"breakdowns":       true,
-		}
-		for _, t := range tables {
-			if !allowed[t] {
-				return fmt.Errorf("vacuum table %q not allowed", t)
-			}
-		}
-		q = "VACUUM " + strings.Join(tables, ", ")
-	}
-	_, err := s.pool.Exec(ctx, q)
-	return err
-}
+
 
 // VacuumAll runs a full database VACUUM without table restrictions.
 func (s *Store) VacuumAll(ctx context.Context) error {
