@@ -169,6 +169,84 @@ func measureQuery(op string) func() {
 
 func (s *Store) Close() { s.pool.Close() }
 
+// StartMaintenance runs periodic vacuum and analyze in background goroutines
+// when their intervals are positive. Callers should cancel ctx on shutdown.
+func (s *Store) StartMaintenance(ctx context.Context, vacuumInterval, analyzeInterval time.Duration) {
+	if vacuumInterval > 0 {
+		go s.runVacuum(ctx, vacuumInterval)
+	}
+	if analyzeInterval > 0 {
+		go s.runAnalyze(ctx, analyzeInterval)
+	}
+}
+
+func (s *Store) runVacuum(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ctxTimeout, cancel := context.WithTimeout(ctx, 30*time.Minute)
+			_ = s.Vacuum(ctxTimeout)
+			cancel()
+		}
+	}
+}
+
+func (s *Store) runAnalyze(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ctxTimeout, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			_ = s.Analyze(ctxTimeout)
+			cancel()
+		}
+	}
+}
+
+// Vacuum runs VACUUM on the specified tables or the whole database when none are given.
+func (s *Store) Vacuum(ctx context.Context, tables ...string) error {
+	defer measureQuery("vacuum")()
+	var q string
+	if len(tables) == 0 {
+		q = "VACUUM"
+	} else {
+		allowed := map[string]bool{
+			"supply_snapshots": true,
+			"reserve_reports":  true,
+			"breakdowns":       true,
+		}
+		for _, t := range tables {
+			if !allowed[t] {
+				return fmt.Errorf("vacuum table %q not allowed", t)
+			}
+		}
+		q = "VACUUM " + strings.Join(tables, ", ")
+	}
+	_, err := s.pool.Exec(ctx, q)
+	return err
+}
+
+// VacuumAll runs a full database VACUUM without table restrictions.
+func (s *Store) VacuumAll(ctx context.Context) error {
+	defer measureQuery("vacuum")()
+	_, err := s.pool.Exec(ctx, "VACUUM")
+	return err
+}
+
+// Analyze runs ANALYZEORE on the database to update planner statistics.
+func (s *Store) Analyze(ctx context.Context) error {
+	defer measureQuery("analyze")()
+	_, err := s.pool.Exec(ctx, "ANALYZE")
+	return err
+}
+
 func (s *Store) Ping(ctx context.Context) error {
 	defer measureQuery("ping")()
 	return s.pool.Ping(ctx)

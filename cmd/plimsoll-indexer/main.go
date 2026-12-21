@@ -238,6 +238,19 @@ func run(cfg config.Config, build buildinfo.Info, loggers *componentLoggers) err
 	}
 	jobs.startEvery(ctx, "reconcile", cfg.ReconcileInterval, reconcileLog, reconciler.Run)
 
+	if cfg.VacuumInterval > 0 {
+		vacuumLog := loggers.worker.With("job", "vacuum")
+		jobs.startEvery(ctx, "vacuum", cfg.VacuumInterval, vacuumLog, func(ctx context.Context) error {
+			return db.VacuumAll(ctx)
+		})
+	}
+	if cfg.AnalyzeInterval > 0 {
+		analyzeLog := loggers.worker.With("job", "analyze")
+		jobs.startEvery(ctx, "analyze", cfg.AnalyzeInterval, analyzeLog, func(ctx context.Context) error {
+			return db.Analyze(ctx)
+		})
+	}
+
 	// Records which code each contract runs, so stored events carry the
 	// version that emitted them (#283). Reads the chain only for a contract
 	// with no code history or after an upgrade, so most runs make no calls.
